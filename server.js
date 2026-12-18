@@ -5,11 +5,14 @@ const cors = require('cors');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { getOne, getAll, runSql, initializeDatabase } = require('./db');
+const { getOne, runSql, initializeDatabase } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || 'jjj-delivery-secret';
+const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'jjj-delivery-secret');
+if (!JWT_SECRET) {
+  throw new Error('JWT_SECRET must be configured in production.');
+}
 
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
@@ -29,7 +32,7 @@ async function requireAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(token, JWT_SECRET);
-    const user = await getOne('SELECT id, email, name FROM users WHERE id = ?', [payload.id]);
+    const user = await getOne('SELECT id, email, name, role FROM users WHERE id = ?', [payload.id]);
     if (!user) {
       return res.status(401).json({ message: 'User tidak valid.' });
     }
@@ -38,6 +41,13 @@ async function requireAuth(req, res, next) {
   } catch (error) {
     return res.status(401).json({ message: 'Token tidak valid atau sudah kedaluwarsa.' });
   }
+}
+
+function requireAdmin(req, res, next) {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ message: 'Akses hanya untuk admin.' });
+  }
+  return next();
 }
 
 app.get('/api/health', (_req, res) => {
@@ -53,7 +63,7 @@ app.get('/api/config', (_req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
-  const { name, email, password, role = 'customer' } = req.body || {};
+  const { name, email, password } = req.body || {};
 
   if (!name || !email || !password) {
     return res.status(400).json({ message: 'Nama, email, dan password wajib diisi.' });
@@ -68,10 +78,10 @@ app.post('/api/auth/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(String(password), 10);
     const created = await runSql(
       'INSERT INTO users (email, password_hash, name, role) VALUES (?, ?, ?, ?)',
-      [String(email).trim().toLowerCase(), passwordHash, String(name).trim(), role === 'admin' ? 'admin' : 'customer']
+      [String(email).trim().toLowerCase(), passwordHash, String(name).trim(), 'customer']
     );
 
-    const user = { id: created.id, email: String(email).trim().toLowerCase(), name: String(name).trim(), role: role === 'admin' ? 'admin' : 'customer' };
+    const user = { id: created.id, email: String(email).trim().toLowerCase(), name: String(name).trim(), role: 'customer' };
     return res.status(201).json({ token: createToken(user), user });
   } catch (error) {
     return res.status(500).json({ message: 'Registrasi gagal.', error: error.message });
@@ -280,7 +290,7 @@ app.get('/api/shipments/:trackingNumber', async (req, res) => {
   }
 });
 
-app.patch('/api/shipments/:trackingNumber/status', requireAuth, async (req, res) => {
+app.patch('/api/shipments/:trackingNumber/status', requireAuth, requireAdmin, async (req, res) => {
   const { trackingNumber } = req.params;
   const { status, location, note } = req.body || {};
 

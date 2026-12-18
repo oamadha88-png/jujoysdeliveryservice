@@ -89,22 +89,38 @@ async function initializeDatabase() {
     );
   `);
 
-  const admin = await getOne('SELECT * FROM users WHERE email = ?', ['admin@jjjdelivery.com']);
-  if (!admin) {
-    const passwordHash = await bcrypt.hash('admin123', 10);
-    await runSql(
-      'INSERT INTO users (email, password_hash, name, role) VALUES (?, ?, ?, ?)',
-      ['admin@jjjdelivery.com', passwordHash, 'Admin JJJ', 'admin']
-    );
+  const demoUsers = [
+    { email: 'admin@jjjdelivery.com', password: 'admin123' },
+    { email: 'customer@jjjdelivery.com', password: 'customer123' },
+  ];
+  for (const demoUser of demoUsers) {
+    const user = await getOne('SELECT * FROM users WHERE email = ?', [demoUser.email]);
+    if (user && await bcrypt.compare(demoUser.password, user.password_hash)) {
+      await runSql('DELETE FROM profiles WHERE user_id = ?', [user.id]);
+      await runSql('DELETE FROM users WHERE id = ?', [user.id]);
+    }
   }
 
-  const demoCustomer = await getOne('SELECT * FROM users WHERE email = ?', ['customer@jjjdelivery.com']);
-  if (!demoCustomer) {
-    const passwordHash = await bcrypt.hash('customer123', 10);
-    await runSql(
-      'INSERT INTO users (email, password_hash, name, role) VALUES (?, ?, ?, ?)',
-      ['customer@jjjdelivery.com', passwordHash, 'Pelanggan JJJ', 'customer']
-    );
+  const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_INITIAL_PASSWORD || '';
+  if (Boolean(adminEmail) !== Boolean(adminPassword)) {
+    throw new Error('ADMIN_EMAIL and ADMIN_INITIAL_PASSWORD must both be configured.');
+  }
+  if (adminEmail) {
+    if (adminPassword.length < 12) {
+      throw new Error('ADMIN_INITIAL_PASSWORD must be at least 12 characters long.');
+    }
+
+    const admin = await getOne('SELECT * FROM users WHERE email = ?', [adminEmail]);
+    if (!admin) {
+      const passwordHash = await bcrypt.hash(adminPassword, 10);
+      await runSql(
+        'INSERT INTO users (email, password_hash, name, role) VALUES (?, ?, ?, ?)',
+        [adminEmail, passwordHash, 'Admin JJJ', 'admin']
+      );
+    } else if (admin.role !== 'admin') {
+      throw new Error('ADMIN_EMAIL is already registered as a non-admin user.');
+    }
   }
 
   return db;
